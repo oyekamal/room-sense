@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D signal map</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--ink:#16212c;--mute:#566573;--line:#c9d3dc;--accent:#0b6e8f;--move:#b3400e}
+@media(prefers-color-scheme:dark){:root{--bg:#0f161d;--card:#18222c;--ink:#e8eef3;--mute:#9fb0bf;--line:#364655;--accent:#5cc4e6;--move:#ff9b66}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1240px;margin:auto;padding:24px 16px;display:grid;gap:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 8px}p{margin:0 0 8px;color:var(--mute)}a{color:var(--accent);padding:10px 0}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.top{justify-content:space-between;align-items:center}
+.cols{display:grid;gap:16px;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);align-items:start}@media(max-width:860px){.cols{grid-template-columns:minmax(0,1fr)}}
+label{display:grid;gap:4px;min-width:0;grid-template-columns:minmax(0,1fr)}input,select,button{font:inherit;min-height:44px;border-radius:8px;border:1px solid var(--mute);background:var(--bg);color:var(--ink);padding:0 12px;max-width:100%}
+input{width:96px}button{cursor:pointer}:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+#view{width:100%;height:min(560px,90vw);display:block;touch-action:pan-y;cursor:grab}
+.scroll{overflow:auto;max-height:600px;padding:4px}#grid{display:grid;gap:4px;width:max-content}
+#grid button{width:44px;height:44px;padding:0;border-color:var(--line);font-size:14px}#grid button.done{color:#10202b;font-weight:600}#grid button.busy{outline:3px solid var(--move)}
+#grid button:disabled{cursor:wait}#msg{color:var(--ink);font-weight:600;min-height:24px}
+.scale{height:12px;border-radius:6px;background:linear-gradient(90deg,hsl(215 65% 62%),hsl(165 55% 58%),hsl(55 80% 60%),hsl(15 85% 62%))}
+[hidden]{display:none!important}
+</style></head><body><main>
+<div class="row top"><h1>3D signal map</h1><a href="/">Back to the movement page</a></div>
+<div class="cols"><section><h2 id="title">WiFi strength across your floor</h2>
+<label>Show signal from<select id="ap"></select></label>
+<canvas id="view" tabindex="0" role="img" aria-label="3D surface of WiFi strength. Drag, or use the arrow keys, to turn it."></canvas>
+<div class="scale"></div><div class="row top"><span>Weak</span><span>Strong</span></div>
+<p>High and warm means strong signal. Low and blue means weak. Posts are real measurements; the surface between them is an estimate. Drag to turn it.</p>
+<p>This maps the signal, not the walls. A sudden drop can hint at something blocking it, such as a wall or metal cupboard, but signals also jump by themselves.</p></section>
+<section><h2>Measure your floor</h2>
+<p>Each square is 1 metre. Carry the laptop and board together, stand still, then click the square you are standing on. Keep the board at the same height each time.</p>
+<p id="msg" role="status"></p><div class="scroll"><div id="grid"></div></div>
+<form id="new" class="row" style="margin-top:12px"><label>Width (m)<input id="w" type="number" min="2" max="20" value="5" required></label><label>Length (m)<input id="l" type="number" min="2" max="20" value="6" required></label><button>Start a new map</button><button type="button" id="undo">Undo last point</button></form></section></div>
+</main><script>
+const $=i=>document.getElementById(i),css=n=>getComputedStyle(document.documentElement).getPropertyValue(n);
+let M=null,board=false,busy=null,yaw=.7,pitch=.95;
+const LO=-90,HI=-35,norm=r=>Math.max(0,Math.min(1,(r-LO)/(HI-LO)));
+const color=t=>{const s=[[215,65,62],[165,55,58],[55,80,60],[15,85,62]],f=Math.min(2.999,t*3),i=f|0,q=f-i,m=j=>s[i][j]+(s[i+1][j]-s[i][j])*q;return`hsl(${m(0)} ${m(1)}% ${m(2)}%)`};
+// Not heard at a measured square counts as very weak, because the board did listen there.
+const val=(p,ap)=>p.aps[ap]?p.aps[ap].rssi:LO;
+function field(ap,x,y){let a=0,b=0,near=99;for(const p of M.points){const d=Math.hypot(p.x+.5-x,p.y+.5-y);near=Math.min(near,d);const w=1/(d*d+.05);a+=w*val(p,ap);b+=w}return near>1.8?null:a/b}
+function draw(){const c=$('view'),r=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*r;c.height=H*r;const x=c.getContext('2d');x.scale(r,r);
+ x.font='14px system-ui';x.textAlign='center';
+ if(!M){x.fillStyle=css('--mute');x.fillText('Enter your room size and start a new map.',W/2,H/2);return}
+ const w=M.width,l=M.length,size=Math.hypot(w,l),k=Math.min(W/size,H/(size*Math.cos(pitch)+size*.42))*.9,tall=size*.3,cy=Math.cos(yaw),sy=Math.sin(yaw);
+ const P=(a,b,z)=>{const u=a-w/2,v=b-l/2,X=u*cy-v*sy,Y=u*sy+v*cy;return[W/2+X*k,H/2+Y*k*Math.cos(pitch)-z*tall*k*Math.sin(pitch)+tall*k*.45,Y]};
+ const line=(a,b)=>{x.beginPath();x.moveTo(a[0],a[1]);x.lineTo(b[0],b[1]);x.stroke()};
+ x.strokeStyle=css('--line');x.lineWidth=1;for(let i=0;i<=w;i++)line(P(i,0,0),P(i,l,0));for(let j=0;j<=l;j++)line(P(0,j,0),P(w,j,0));
+ x.fillStyle=css('--mute');let q=P(w/2,-.5,0);x.fillText(w+' m',q[0],q[1]);q=P(-.5,l/2,0);x.fillText(l+' m',q[0],q[1]);
+ const ap=$('ap').value;if(!ap||!M.points.length){x.fillStyle=css('--ink');q=P(w/2,l/2,.1);x.fillText('Click a square to take the first measurement.',W/2,q[1]);return}
+ const n=Math.max(2,Math.min(4,Math.floor(40/Math.max(w,l)))),nx=w*n,ny=l*n,V=[];for(let i=0;i<=nx;i++){V.push([]);for(let j=0;j<=ny;j++)V[i].push(field(ap,i/n,j/n))}
+ const items=[];for(let i=0;i<nx;i++)for(let j=0;j<ny;j++){const v=[V[i][j],V[i+1][j],V[i+1][j+1],V[i][j+1]];if(v.includes(null))continue;
+  const p=[P(i/n,j/n,norm(v[0])),P((i+1)/n,j/n,norm(v[1])),P((i+1)/n,(j+1)/n,norm(v[2])),P(i/n,(j+1)/n,norm(v[3]))];items.push({d:(p[0][2]+p[2][2])/2,p,t:norm((v[0]+v[1]+v[2]+v[3])/4)})}
+ for(const m of M.points){const t=norm(val(m,ap)),a=P(m.x+.5,m.y+.5,0),b=P(m.x+.5,m.y+.5,t+.06);items.push({d:a[2]+.3,a,b})}
+ items.sort((a,b)=>a.d-b.d);
+ for(const o of items){if(o.p){x.beginPath();o.p.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]));x.closePath();x.globalAlpha=.86;x.fillStyle=color(o.t);x.fill();x.globalAlpha=.25;x.strokeStyle='#10202b';x.lineWidth=.6;x.stroke();x.globalAlpha=1}
+  else{x.strokeStyle=css('--ink');x.lineWidth=2;line(o.a,o.b);x.fillStyle=css('--ink');x.beginPath();x.arc(o.b[0],o.b[1],4,0,7);x.fill()}}}
+function fill(){const g=$('grid'),old=$('ap').value,A={};g.replaceChildren();
+ if(M){for(const p of M.points)for(const[b,a]of Object.entries(p.aps)){const o=A[b]||(A[b]={name:a.name,n:0,best:-200});o.n++;o.best=Math.max(o.best,a.rssi)}
+  const L=Object.entries(A).sort((a,b)=>b[1].n-a[1].n||b[1].best-a[1].best);
+  $('ap').replaceChildren(...L.map(([b,a])=>new Option(`${a.name||'(hidden)'} ${b.slice(-5)}, heard at ${a.n} of ${M.points.length}`,b)));if(A[old])$('ap').value=old;
+  g.style.gridTemplateColumns=`repeat(${M.width},44px)`;
+  for(let y=0;y<M.length;y++)for(let i=0;i<M.width;i++){const b=document.createElement('button'),p=M.points.find(p=>p.x===i&&p.y===y),here=busy&&busy.x===i&&busy.y===y;b.type='button';b.disabled=!!busy||!board;
+   if(p){const v=val(p,$('ap').value);b.className='done';b.style.background=color(norm(v));b.textContent=p.aps[$('ap').value]?Math.round(v):'none'}if(here){b.classList.add('busy');b.textContent='…'}
+   b.setAttribute('aria-label',`Square ${i+1} across, ${y+1} down${p?', measured '+b.textContent:''}`);b.onclick=()=>measure(i,y);g.append(b)}}
+ $('undo').disabled=!!busy||!M||!M.points.length;draw()}
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+async function load(){const s=await(await fetch('/survey')).json();M=s.map;board=s.board;if(!busy)$('msg').textContent=!board?'The board is not ready yet.':!M?'Set your room size below.':M.points.length?`${M.points.length} measured. 6 or more spread around the room gives a useful shape.`:'Ready. Click the square you are standing on.';fill();if(!board)setTimeout(()=>load().catch(gone),2000)}
+const gone=()=>{$('msg').textContent='The program on the laptop has stopped.'};
+async function act(u,b,bad){let ok=false;try{ok=(await post(u,b)).ok}catch{busy=null;fill();return gone()}busy=null;await load();if(!ok)$('msg').textContent=bad}
+function measure(x,y){busy={x,y};$('msg').textContent='Measuring. Stand still for a few seconds.';fill();act('/map/measure',{x,y},'That measurement failed. Try the square again.')}
+$('new').onsubmit=e=>{e.preventDefault();if(!busy)act('/map/new',{width:$('w').value,length:$('l').value},'Could not start a map with that size.')};
+$('undo').onclick=()=>act('/map/undo',{},'Could not undo.');$('ap').onchange=fill;
+let drag=null;const v=$('view'),turn=(a,b)=>{yaw+=a;pitch=Math.max(.35,Math.min(1.3,pitch+b));draw()};
+v.onpointerdown=e=>{drag=[e.clientX,e.clientY];v.setPointerCapture(e.pointerId)};v.onpointermove=e=>{if(!drag)return;turn((drag[0]-e.clientX)*.008,(drag[1]-e.clientY)*-.005);drag=[e.clientX,e.clientY]};v.onpointerup=v.onpointercancel=()=>drag=null;
+v.onkeydown=e=>{const k={ArrowLeft:[.1,0],ArrowRight:[-.1,0],ArrowUp:[0,.08],ArrowDown:[0,-.08]}[e.key];if(k){e.preventDefault();turn(...k)}};
+addEventListener('resize',draw);load().catch(gone);
+</script></body></html>

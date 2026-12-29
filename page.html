@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Room Sense</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--ink:#16212c;--mute:#566573;--line:#d8dfe6;--accent:#0b6e8f;--move:#b3400e}
+@media(prefers-color-scheme:dark){:root{--bg:#0f161d;--card:#18222c;--ink:#e8eef3;--mute:#9fb0bf;--line:#2b3947;--accent:#5cc4e6;--move:#ff9b66}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:24px 16px;display:grid;gap:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 8px}p{margin:0;color:var(--mute)}
+#state{font-size:40px;font-weight:700;line-height:1.2;color:var(--accent)}#answer{font-size:28px;font-weight:700;line-height:1.3}#state.moving{color:var(--move)}
+.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+button{font:inherit;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+a{color:var(--accent);padding:10px 0}button:disabled{opacity:.5;cursor:default}button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+canvas{width:100%;height:200px;display:block}
+form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-top:12px}label{display:grid;gap:4px;flex:1 1 200px;min-width:0}
+input,select{font:inherit;min-height:44px;width:100%;padding:0 12px;border-radius:8px;border:1px solid var(--mute);background:var(--bg);color:var(--ink)}
+.go{background:var(--accent);color:var(--card);border-color:var(--accent);font-weight:600}
+#map{height:min(520px,82vw)}#fall{height:260px}
+.key{display:flex;gap:16px;flex-wrap:wrap;color:var(--mute)}.key i{display:inline-block;width:12px;height:12px;margin-right:6px;background:var(--accent)}.key i.r{border-radius:50%;background:var(--move)}
+[hidden]{display:none!important}
+.two{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+ul{list-style:none;margin:0;padding:0;max-height:340px;overflow:auto}
+li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+li span:first-child{overflow-wrap:anywhere}li span:last-child{color:var(--mute);white-space:nowrap}
+</style></head><body><main>
+<div class="top"><h1>Room Sense</h1><span class="top"><a href="/map">Open the 3D signal map</a><button id="recal">Learn the quiet room again</button></span></div>
+<section aria-live="polite"><div id="state">Starting</div><p id="detail"></p></section>
+<section id="setup" hidden><h2>Start sensing movement</h2><p>With your WiFi, it measures the signal between your router and the board. The password goes to the board over USB and is not saved.</p>
+<p style="margin-top:12px"><button type="button" class="go" id="nopass">Start now, no password</button></p><p>Quick start: watches how nearby router signals wobble. Joining your WiFi below gives finer readings.</p>
+<form id="join"><label>Your WiFi<select id="ssid" required></select></label><label>Password<input id="pw" type="password" autocomplete="off"></label><button>Join WiFi and sense</button></form></section>
+<section id="room" hidden><h2>Is anyone in the room?</h2><div id="answer" aria-live="polite"></div><p id="why"></p>
+<div class="top" style="justify-content:flex-start;margin-top:12px"><button type="button" class="go" id="tEmpty">Record empty room</button><button type="button" id="tPeople">Record people in room</button><button type="button" id="tUndo">Set last recording aside</button></div>
+<p style="margin-top:8px" id="have"></p></section>
+<section><h2>What the board can hear around it</h2><canvas id="map" role="img" aria-label="Nearby devices placed by signal strength. The same devices are listed below."></canvas>
+<div class="key"><span><i></i>WiFi network</span><span><i class="r"></i>Bluetooth device</span></div>
+<p>Closer to the centre means a stronger signal. The direction is not real: one ESP32 cannot tell where a signal comes from.</p></section>
+<section class="live" hidden><h2>Movement, last minute</h2><canvas id="chart" role="img" aria-label="Movement score over the last minute"></canvas>
+<p>Above the dashed line counts as movement.</p></section>
+<section class="live" hidden><h2>How the WiFi signal is being disturbed</h2><canvas id="fall" role="img" aria-label="Heatmap of signal change over time"></canvas>
+<p>Time runs left to right. A calm room looks plain. Walk between the board and the router and bands of colour appear. This is not a picture of the room.</p></section>
+<div class="two"><section><h2>WiFi networks nearby</h2><ul id="nets"></ul></section>
+<section><h2>Bluetooth devices nearby</h2><ul id="devs"></ul></section></div>
+</main><script>
+const $=id=>document.getElementById(id),css=n=>getComputedStyle(document.documentElement).getPropertyValue(n);
+function ctx(id){const c=$(id),r=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*r;c.height=h*r;const x=c.getContext('2d');x.scale(r,r);return[x,w,h]}
+function list(id,items){const near=r=>r>-55?'strong':r>-75?'medium':'weak';
+ $(id).replaceChildren(...(items.length?items:[{name:'None found'}]).map(i=>{const li=document.createElement('li'),a=document.createElement('span'),b=document.createElement('span');
+ a.textContent=i.name||'(no name)';b.textContent=i.rssi===undefined?'':near(i.rssi)+', '+i.rssi+' dBm';li.append(a,b);return li}))}
+let lastFrames=-1,stale=0,avg=null,cols=[];
+// Stable made-up angle per device so dots do not jump about; only the distance from the centre carries meaning.
+const angle=t=>{let h=2166136261;for(const c of t)h=Math.imul(h^c.charCodeAt(0),16777619);h^=h>>>15;return(h>>>0)/4294967296*Math.PI*2};
+function map(s,moving){const[x,w,h]=ctx('map'),cx=w/2,cy=h/2,R=Math.min(w,h)/2-20,rad=r=>Math.max(.12,Math.min(1,(-r-30)/65))*R;
+ x.font='14px system-ui';x.textAlign='center';x.lineWidth=1;
+ [[-55,'strong'],[-75,'medium'],[-95,'weak']].forEach(([r,t])=>{x.strokeStyle=css('--line');x.beginPath();x.arc(cx,cy,rad(r),0,7);x.stroke();x.fillStyle=css('--mute');x.fillText(t,cx,cy-rad(r)+16)});
+ if(moving){const p=performance.now()/1200%1;x.lineWidth=3;x.strokeStyle=css('--move');[p,(p+.5)%1].forEach(q=>{x.globalAlpha=1-q;x.beginPath();x.arc(cx,cy,q*R,0,7);x.stroke()});x.globalAlpha=1}
+ const boxes=[],all=[...s.networks.map((n,i)=>({...n,k:0,id:n.name+n.channel+i})),...s.devices.map(d=>({...d,k:1,id:d.addr}))].sort((a,b)=>b.rssi-a.rssi);
+ all.forEach(d=>{const a=angle(d.id);d.x=cx+Math.cos(a)*rad(d.rssi);d.y=cy+Math.sin(a)*rad(d.rssi);boxes.push([d.x-6,d.y-6,d.x+6,d.y+6])});boxes.push([cx-26,cy-8,cx+26,cy+28]);
+ all.forEach(d=>{const a=angle(d.id),px=cx+Math.cos(a)*rad(d.rssi),py=cy+Math.sin(a)*rad(d.rssi);x.fillStyle=css(d.k?'--move':'--accent');x.beginPath();d.k?x.arc(px,py,5,0,7):x.rect(px-5,py-5,10,10);x.fill();
+  if(!d.name)return;const t=d.name.length>18?d.name.slice(0,17)+'…':d.name,tw=x.measureText(t).width,tx=Math.max(tw/2+2,Math.min(w-tw/2-2,px)),b=[tx-tw/2-3,py+7,tx+tw/2+3,py+25];
+  if(b[3]>h||boxes.some(o=>b[0]<o[2]&&b[2]>o[0]&&b[1]<o[3]&&b[3]>o[1]))return;boxes.push(b);x.fillStyle=css('--ink');x.fillText(t,tx,py+20)});
+ x.fillStyle=css('--ink');x.beginPath();x.arc(cx,cy,7,0,7);x.fill();x.fillText('Board',cx,cy+24)}
+function draw(s){
+ stale=s.frames===lastFrames?stale+1:0;lastFrames=s.frames;
+ const st=s.latest&&s.latest.state,el=$('state'),lost=s.status==='disconnected'||(s.frames>0&&stale>8);
+ el.className=!lost&&st==='moving'?'moving':'';
+ el.textContent=lost?'No data':st==='moving'?'Movement':st==='still'?'No movement seen':st==='calibrating'?'Learning the quiet room':'Waiting for data';
+ $('detail').textContent=lost?'The board stopped sending. Trying to reconnect. If this stays, unplug the USB cable and plug it back in.':st==='calibrating'?'Everyone should keep still or leave for '+s.calibration_left+' more seconds.':
+  (s.rssi===null?'':'Router signal '+s.rssi+' dBm, '+s.frames+' readings. ')+(s.guess?'The movement line is a starting guess. For better results, empty the room and press Learn the quiet room again. ':'')+'It cannot count people. A person sitting very still can look like an empty room.';
+ document.querySelectorAll('.live').forEach(e=>e.hidden=!s.frames||(e.contains($('fall'))&&!s.shape.length));if(s.frames){let [x,w,h]=ctx('chart');const H=s.history;
+ if(H.length>1){const t1=H[H.length-1][0],top=Math.max(...H.map(p=>p[1]),(s.threshold||0)*1.5)*1.1||1,X=t=>w-(t1-t)/60000*w,Y=v=>h-4-v/top*(h-8);
+  x.lineWidth=2;for(let i=1;i<H.length;i++){x.strokeStyle=css(H[i][2]==='moving'?'--move':'--accent');x.beginPath();x.moveTo(X(H[i-1][0]),Y(H[i-1][1]));x.lineTo(X(H[i][0]),Y(H[i][1]));x.stroke()}
+  if(s.threshold){x.strokeStyle=css('--mute');x.lineWidth=1;x.setLineDash([6,5]);x.beginPath();x.moveTo(0,Y(s.threshold));x.lineTo(w,Y(s.threshold));x.stroke()}}
+ if(s.shape.length&&!lost&&stale===0){avg=avg||s.shape.slice();cols.push(s.shape.map((v,i)=>v-avg[i]));avg=avg.map((v,i)=>v*.98+s.shape[i]*.02);if(cols.length>240)cols.shift()}
+ [x,w,h]=ctx('fall');const cw=w/240;cols.forEach((c,i)=>c.forEach((v,k)=>{const m=Math.min(1,Math.abs(v)/.35);if(m<.06)return;x.globalAlpha=m;x.fillStyle=css(v>0?'--move':'--accent');x.fillRect(i*cw,k*h/c.length,cw+.6,h/c.length+.6)}));x.globalAlpha=1}
+ map(s,!lost&&st==='moving');
+ room(s,lost);
+ const setup=s.can_join&&!(s.status==='streaming'||s.status==='listening'||s.status==='joining'||s.status==='measuring'||lost);$('setup').hidden=!setup;
+ const names=[...new Set(s.networks.map(n=>n.name).filter(Boolean))];if(setup&&$('ssid').options.length!==names.length+1)$('ssid').replaceChildren(new Option('Choose a network',''),...names.map(n=>new Option(n,n)));
+ const msg={starting:'Starting the board',ready:'Starting the board',scanning_wifi:'Looking for WiFi networks',scanning_bluetooth:'Looking for Bluetooth devices',scan_done:'Ready to start',listen_failed:'Could not start listening',measuring:'Measuring for the 3D map',joining:'Connecting to your WiFi',join_failed:'Could not connect',csi_failed:'The board could not start sensing'}[s.status];
+ if(msg&&!lost){el.textContent=msg;el.className='';$('detail').textContent=s.status==='join_failed'?'Check the password and try again.':s.status==='scan_done'?'Press Start now to detect movement.':''}
+ list('nets',s.networks);list('devs',s.devices)}
+async function tick(){try{draw(await(await fetch('/state')).json())}catch{$('state').className='';$('state').textContent='No data';$('detail').textContent='The program on the laptop has stopped.'}setTimeout(tick,150)}
+function room(s,lost){const r=s.room,on=s.status==='listening'&&!lost;$('room').hidden=!on;if(!on)return;const c=r.counts,R=r.recording;
+ $('answer').textContent=R?(R.phase==='leave'?'Leave the room now: '+R.left+' s':'Recording '+(R.label==='empty'?'the empty room':'people in the room')+': '+R.left+' s'):
+  !r.trained?(c.empty?'Needs a recording with people':'Needs an empty-room recording'):!r.answer?'Thinking':r.answer==='people'?'Someone is in the room':'The room looks empty';
+ $('why').textContent=R?(R.label==='empty'?'Nobody inside, and do not touch the laptop or board.':'Stay in the room and act normally.'):
+  !r.trained?'It must learn both sides before it can answer.':(r.answer?r.agree+' of the last '+r.votes+' checks agree. ':'')+(r.tested?`Tested on recordings it had not seen: right ${r.tested.people}% of the time with people, ${r.tested.empty}% when empty.`+(Math.min(r.tested.people,r.tested.empty)<80?' That is not reliable yet.':''):'Not tested yet: record each side at least twice to see how often it is right.');
+ $('have').textContent=(r.failed&&!R?'The last recording was thrown out because the board stopped sending. Please record it again. ':'')+`Recorded so far: ${c.people} with people, ${c.empty} empty. Each takes one minute. The empty one gives you 20 seconds to leave first.`;
+ for(const b of ['tEmpty','tPeople','tUndo'])$(b).disabled=!!R||(b==='tUndo'&&!(c.people+c.empty))}
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+$('recal').onclick=()=>post('/recalibrate',{});
+$('nopass').onclick=()=>post('/listen',{});
+$('tEmpty').onclick=()=>post('/train',{label:'empty'});$('tPeople').onclick=()=>post('/train',{label:'people'});$('tUndo').onclick=()=>post('/train/discard',{});
+$('join').onsubmit=async e=>{e.preventDefault();const p=$('pw').value;$('pw').value='';await post('/join',{name:$('ssid').value,password:p})};tick();
+</script></body></html>
