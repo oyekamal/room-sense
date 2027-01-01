@@ -28,6 +28,10 @@ Both pictures show real readings. Network names are hidden.
 
 In our one test room, the signal wobbled about 5 times more with people inside (middle value 1.52 dB, against 0.28 dB when empty), and the two recordings did not overlap. That is one good recording of each, so **the accuracy is not known yet**. See [FINDINGS.md](FINDINGS.md).
 
+## What is next
+
+We want to use two boards to notice someone who is sitting still. The plan, and what other people have found, is in [docs/NEXT-STEPS.md](docs/NEXT-STEPS.md).
+
 ## You need
 
 - A classic ESP32 board (ESP32-WROOM-32) and a USB data cable
@@ -71,6 +75,7 @@ Everything stays on your laptop: the page is only reachable from the same comput
 | `room_sense.py` | Laptop program: reads the board, detects movement, trains the classifier |
 | `page.html`, `map.html` | The two web pages |
 | `data/` | Our recordings and room map, with router names and addresses replaced |
+| `docs/NEXT-STEPS.md` | Two-board test plan |
 | `docs/` | Research report on WiFi sensing, with source notes |
 
 To try our recordings, copy `data/recordings/room-*.csv` into `recordings/`. They only fit the room they were made in.
